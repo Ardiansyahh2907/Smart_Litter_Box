@@ -1,224 +1,35 @@
-import { useEffect, useState } from 'react'
-import { Weight, Activity, TrendingUp, Clock3, Menu } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Activity, AlertTriangle, BrainCircuit, Cat, Clock3, Database, RefreshCw, ShieldAlert, Sparkles, TrendingUp, Wifi } from "lucide-react";
+import { configured, supabase } from "./lib/supabase";
 
-import { supabase } from './lib/supabase'
-import Sidebar from './components/Sidebar'
-import Header from './components/Header'
-import StatCard from './components/StatCard'
-import WeightChart from './components/WeightChart'
-import Monitoring from './pages/Monitoring'
-import HistoryPage from './pages/History'
+const labels = { cat_visit:"Kunjungan kucing", no_activity:"Tidak ada aktivitas", object_detected:"Objek terdeteksi", sensor_noise:"Gangguan pembacaan sensor" };
+const demo = [{id:"demo",aktivitas:"no_activity",nama_aktivitas:"Tidak ada aktivitas",tingkat_keyakinan:37,seluruh_probabilitas:{"Kunjungan kucing":14,"Tidak ada aktivitas":37,"Objek terdeteksi":22,"Gangguan pembacaan sensor":27},durasi_pengamatan:60,berat_kotoran_gram:128,created_at:new Date().toISOString()}];
+const date = v => v ? new Intl.DateTimeFormat("id-ID",{dateStyle:"medium",timeStyle:"short"}).format(new Date(v)) : "—";
+function Metric({icon:Icon,label,value,detail}) { return <article className="metric"><div className="metric-icon"><Icon size={19}/></div><span>{label}</span><strong>{value}</strong><small>{detail}</small></article>; }
 
-function Dashboard() {
-  const [stats, setStats] = useState({
-    weight: null,
-    maxWeight: null,
-    detected: false,
-    deviceOnline: false,
-    lastUpdate: null
-  })
-
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState('')
-
-  useEffect(() => {
-    let active = true
-
-    async function fetchDashboardData() {
-      const { data, error: fetchError } = await supabase
-        .from('sensor_readings')
-        .select('weight_grams, detected, recorded_at')
-        .order('recorded_at', { ascending: false })
-        .limit(50)
-
-      if (!active) return
-
-      if (fetchError) {
-        setError(fetchError.message)
-        setLoading(false)
-        return
-      }
-
-      const readings = data || []
-      const latest = readings[0]
-
-      if (!latest) {
-        setStats({
-          weight: null,
-          maxWeight: null,
-          detected: false,
-          deviceOnline: false,
-          lastUpdate: null
-        })
-        setLoading(false)
-        setError('')
-        return
-      }
-
-      const lastUpdate = new Date(latest.recorded_at)
-      const deviceOnline = Date.now() - lastUpdate.getTime() <= 45000
-
-      const validWeights = readings
-        .map(item => Number(item.weight_grams))
-        .filter(value => Number.isFinite(value) && value >= 0)
-
-      setStats({
-        weight: Number(latest.weight_grams),
-        maxWeight: validWeights.length
-          ? Math.max(...validWeights)
-          : null,
-        detected: latest.detected,
-        deviceOnline,
-        lastUpdate
-      })
-
-      setError('')
-      setLoading(false)
-    }
-
-    fetchDashboardData()
-
-    const interval = setInterval(fetchDashboardData, 5000)
-
-    return () => {
-      active = false
-      clearInterval(interval)
-    }
-  }, [])
-
-  function formatTime(date) {
-    if (!date) return '—'
-
-    return date.toLocaleTimeString('id-ID', {
-      timeZone: 'Asia/Jakarta',
-      hour: '2-digit',
-      minute: '2-digit',
-      second: '2-digit'
-    })
-  }
-
-  return (
-    <>
-      <Header />
-
-      <div className="flex justify-end mb-4">
-        <span className={`inline-flex items-center gap-2 px-3 py-2 rounded-xl text-sm font-medium ${
-          stats.deviceOnline
-            ? 'bg-emerald-50 text-emerald-600'
-            : 'bg-red-50 text-red-600'
-        }`}>
-          <span className={`w-2 h-2 rounded-full ${
-            stats.deviceOnline ? 'bg-emerald-500' : 'bg-red-500'
-          }`} />
-          ESP32 {stats.deviceOnline ? 'Online' : 'Offline'}
-        </span>
-      </div>
-
-      {error && (
-        <div className="mb-5 p-4 rounded-xl bg-red-50 text-red-600 text-sm">
-          Gagal mengambil data dashboard: {error}
-        </div>
-      )}
-
-      <section className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-5">
-        <StatCard
-          title="Berat Material"
-          value={
-            loading
-              ? '...'
-              : stats.weight !== null
-                ? stats.weight.toFixed(2)
-                : '—'
-          }
-          unit="gram"
-          description="Pembacaan berat terakhir"
-          icon={Weight}
-          color="bg-emerald-100 text-emerald-600"
-        />
-
-        <StatCard
-          title="Berat Maksimum"
-          value={
-            loading
-              ? '...'
-              : stats.maxWeight !== null
-                ? stats.maxWeight.toFixed(2)
-                : '—'
-          }
-          unit="gram"
-          description="Nilai tertinggi dari 50 data terbaru"
-          icon={TrendingUp}
-          color="bg-blue-100 text-blue-600"
-        />
-
-        <StatCard
-          title="Deteksi Objek"
-          value={
-            loading
-              ? '...'
-              : stats.detected
-                ? 'Terdeteksi'
-                : 'Tidak terdeteksi'
-          }
-          unit=""
-          description="Berdasarkan sensor ultrasonik"
-          icon={Activity}
-          color="bg-amber-100 text-amber-600"
-        />
-
-        <StatCard
-          title="Pembacaan Terakhir"
-          value={loading ? '...' : formatTime(stats.lastUpdate)}
-          unit=""
-          description="Waktu data diterima"
-          icon={Clock3}
-          color="bg-purple-100 text-purple-600"
-        />
-      </section>
-
-      <section className="mt-6">
-        <WeightChart />
-      </section>
-    </>
-  )
+export default function App(){
+ const [rows,setRows]=useState([]),[loading,setLoading]=useState(true),[error,setError]=useState(""),[updated,setUpdated]=useState(null);
+ const demoMode=!configured;
+ const load=useCallback(async()=>{
+  if(!configured){setRows(demo);setLoading(false);setUpdated(new Date());return;}
+  setLoading(true);setError("");
+  const {data,error}=await supabase.from("ai_predictions").select("id,aktivitas,nama_aktivitas,tingkat_keyakinan,seluruh_probabilitas,durasi_pengamatan,berat_kotoran_gram,created_at").order("created_at",{ascending:false}).limit(50);
+  if(error){setError(error.message);setRows([]);}else{setRows(data||[]);setUpdated(new Date());}
+  setLoading(false);
+ },[]);
+ useEffect(()=>{load();if(!configured)return;const ch=supabase.channel("ai-predictions").on("postgres_changes",{event:"*",schema:"public",table:"ai_predictions"},load).subscribe();return()=>{supabase.removeChannel(ch)};},[load]);
+ const latest=rows[0], probs=useMemo(()=>Object.entries(latest?.seluruh_probabilitas||{}).map(([name,value])=>({name,value:Number(value)||0})).sort((a,b)=>b.value-a.value),[latest]);
+ const avg=rows.length?Math.round(rows.reduce((s,r)=>s+(Number(r.tingkat_keyakinan)||0),0)/rows.length):0;
+ const visits=rows.filter(r=>r.aktivitas==="cat_visit"||r.nama_aktivitas===labels.cat_visit).length;
+ return <div className="layout"><aside><div className="brand"><div className="logo"><Cat/></div><div><b>Smart Litter Box</b><small>AI MONITORING SYSTEM</small></div></div><p className="nav-title">MENU UTAMA</p><div className="nav active"><Activity/> AI Dashboard</div><div className="nav"><Database/> Data Prediksi</div><div className="side-bottom"><div className="connection"><b><i/> Sistem AI</b><p>{demoMode?"Mode demonstrasi":error?"Perlu pemeriksaan":"Terhubung ke Supabase"}</p><small>{demoMode?"Contoh data, belum live":"Pembaruan data otomatis"}</small></div><small>SMART LITTER BOX · V1.0</small></div></aside>
+ <main><header><div><small>MONITORING / ARTIFICIAL INTELLIGENCE</small><h1>AI Dashboard</h1></div><button onClick={load} disabled={loading}><RefreshCw size={16}/> Refresh data</button></header>
+ {demoMode&&<div className="notice">✨ <span><b>Mode demonstrasi.</b> Salin <code>.env.example</code> menjadi <code>.env</code> dan isi kredensial Supabase untuk data asli.</span></div>}
+ {error&&<div className="notice error"><AlertTriangle size={17}/><span><b>Gagal mengambil data:</b> {error}. Periksa URL, key, serta izin SELECT tabel <code>ai_predictions</code>.</span></div>}
+ <section className="intro"><div><h2>Ringkasan kecerdasan buatan</h2><p>Pantau hasil klasifikasi aktivitas dari model Random Forest.</p></div><span className="pill"><i/> {demoMode?"DEMO":"DATABASE"}</span></section>
+ <section className="metrics"><Metric icon={BrainCircuit} label="Total prediksi" value={rows.length} detail="Data yang dimuat"/><Metric icon={TrendingUp} label="Rata-rata keyakinan" value={avg+"%"} detail="Dari prediksi yang dimuat"/><Metric icon={Cat} label="Kunjungan kucing" value={visits} detail="Klasifikasi kunjungan"/><Metric icon={Wifi} label="Koneksi data" value={demoMode?"Demo":error?"Error":"Aktif"} detail={updated?`Update ${date(updated)}`:"Menunggu data"}/></section>
+ <section className="columns"><article className="panel"><div className="panel-head"><div><small>HASIL TERBARU</small><h3>Prediksi aktivitas</h3></div><span className="tag"><Sparkles size={13}/> RANDOM FOREST</span></div>
+ {loading?<div className="empty">Memuat prediksi...</div>:latest?<><div className="result"><div className="brain"><BrainCircuit/></div><div><small>Aktivitas terklasifikasi</small><h2>{latest.nama_aktivitas||labels[latest.aktivitas]||latest.aktivitas}</h2></div></div><div className="confidence"><span>Tingkat keyakinan model</span><b>{Number(latest.tingkat_keyakinan)||0}%</b></div><div className="bar"><div style={{width:`${Math.max(0,Math.min(100,Number(latest.tingkat_keyakinan)||0))}%`}}/></div><div className="details"><div><small>Durasi pengamatan</small><b>{latest.durasi_pengamatan??"—"} detik</b></div><div><small>Perubahan berat</small><b>{latest.berat_kotoran_gram??"—"} gram</b></div><div className="wide"><small>Waktu prediksi</small><b>{date(latest.created_at)}</b></div></div><p className="disclaimer"><ShieldAlert size={15}/> Prediksi merupakan klasifikasi pola sensor, bukan diagnosis kesehatan kucing. Model dilatih dengan data simulasi dan belum tervalidasi untuk penggunaan nyata.</p></>:<div className="empty">Belum ada hasil prediksi pada tabel ai_predictions.</div>}</article>
+ <article className="panel"><div className="panel-head"><div><small>MODEL OUTPUT</small><h3>Distribusi probabilitas</h3></div></div>{probs.length?<div className="prob-list">{probs.map(p=><div key={p.name}><div className="prob-label"><span>{p.name}</span><b>{p.value}%</b></div><div className="bar thin"><div style={{width:`${Math.max(0,Math.min(100,p.value))}%`}}/></div></div>)}</div>:<div className="empty">Probabilitas belum tersedia.</div>}<div className="footnote">✓ Menampilkan probabilitas prediksi terbaru.</div></article></section>
+ <section className="panel history"><div className="panel-head"><div><small>REKAMAN MODEL</small><h3>Riwayat prediksi AI</h3></div><span className="count">{rows.length} data</span></div><div className="table-wrap"><table><thead><tr><th>WAKTU</th><th>HASIL PREDIKSI</th><th>KEYAKINAN</th><th>DURASI</th><th>PERUBAHAN BERAT</th></tr></thead><tbody>{rows.map(r=><tr key={r.id}><td>{date(r.created_at)}</td><td><span className="activity">{r.nama_aktivitas||labels[r.aktivitas]||r.aktivitas}</span></td><td><b>{Number(r.tingkat_keyakinan)||0}%</b></td><td>{r.durasi_pengamatan??"—"} detik</td><td>{r.berat_kotoran_gram??"—"} gram</td></tr>)}{!rows.length&&<tr><td colSpan="5" className="empty">Belum ada riwayat prediksi.</td></tr>}</tbody></table></div></section>
+ <footer>Smart Litter Box AI Dashboard · V1.0 <span><Clock3 size={13}/> {updated?`Terakhir diperbarui ${date(updated)}`:"Belum diperbarui"}</span></footer></main></div>;
 }
-
-function App() {
-  const [sidebarOpen, setSidebarOpen] = useState(false)
-  const [activePage, setActivePage] = useState('dashboard')
-
-  function renderPage() {
-    switch (activePage) {
-      case 'monitoring':
-        return <Monitoring />
-      case 'history':
-        return <HistoryPage />
-      default:
-        return <Dashboard />
-    }
-  }
-
-  return (
-    <div className="flex min-h-screen bg-slate-100">
-      <Sidebar
-        isOpen={sidebarOpen}
-        onClose={() => setSidebarOpen(false)}
-        activePage={activePage}
-        onNavigate={setActivePage}
-      />
-
-      <main className="flex-1 min-w-0 w-full p-4 sm:p-6 lg:p-8">
-        <button
-          onClick={() => setSidebarOpen(true)}
-          className="md:hidden mb-5 p-2 bg-white rounded-lg shadow-sm text-slate-700"
-        >
-          <Menu size={22} />
-        </button>
-
-        {renderPage()}
-      </main>
-    </div>
-  )
-}
-
-export default App
